@@ -2,9 +2,18 @@
 
 [English](README.md) | 中文
 
-DeepSeek Harness 是一个建立在 Cordis 之上的插件化 agent harness——**一切皆插件**。所谓「内置插件」，指的是 `dsh` 基础 profile 默认装配的那一层：`packages/bundle/base/cordis.patch.yml` 里的 74 个插件行。所有 profile（`headless`、`web-app` 等）都以它为第一层补丁，再往上叠加自己的插件。
+DeepSeek Harness 是一个建立在 Cordis 之上的插件化 agent harness——**一切皆插件**。所谓「内置插件」，指的是 `dsh` 基础 profile 默认装配的那一层：`packages/bundle/base/cordis.patch.yml` 里的 78 个插件行，对应 77 个不同的包（`dsh-tool-subagent` 以不同 config 挂载了两次）。所有 profile（`headless`、`web-app` 等）都以它为第一层补丁，再往上叠加自己的插件。
 
-npm scope 统一是 `@deepseek-ai/dsh-<name>`，下表省略 `@deepseek-ai/` 前缀。
+并非每一行在具体进程中都生效：bash 与 pwsh 两组按平台互斥，`dsh-skill-badge` 以 `disabled: true` 挂载，`dsh-session-telemetry-otel` 虽已挂载，但在 `DSH_TELEMETRY_MODE` 显式开启前不上报任何数据。
+
+harness 包的 npm scope 统一是 `@deepseek-ai/dsh-<name>`，两个 vendored Cordis 插件则保留 `@deepseek-ai/cordis-plugin-<name>` 命名。下表省略 `@deepseek-ai/` 前缀。
+
+## Cordis runtime — vendored 基础层
+
+| 插件 | 简介 |
+|---|---|
+| `cordis-plugin-timer` | Cordis 的销毁感知定时器服务，基础层的第一行 |
+| `cordis-plugin-hmr` | loader 托管插件的热模块替换，监视 `root: ['.']` |
 
 ## core — 产品主干
 
@@ -41,10 +50,10 @@ npm scope 统一是 `@deepseek-ai/dsh-<name>`，下表省略 `@deepseek-ai/` 前
 
 | 插件 | 简介 |
 |---|---|
-| `dsh-tool-bash` | 模型可见的 bash 工具，支持后台任务与沙箱升级 |
-| `dsh-tool-pwsh` | 模型可见的 pwsh 工具 |
-| `dsh-bash-sandbox` | 经 `ctx.sandbox` 约束每条命令的 bash 执行器实现 |
-| `dsh-pwsh-sandbox` | 经 `ctx.sandbox` 约束的 PowerShell 执行器实现 |
+| `dsh-tool-bash` | 模型可见的 bash 工具，支持后台任务与沙箱升级（仅非 Windows） |
+| `dsh-tool-pwsh` | 模型可见的 pwsh 工具（仅 Windows） |
+| `dsh-bash-sandbox` | 经 `ctx.sandbox` 约束每条命令的 bash 执行器实现（仅非 Windows） |
+| `dsh-pwsh-sandbox` | 经 `ctx.sandbox` 约束的 PowerShell 执行器实现（仅 Windows） |
 | `dsh-shell-env` | 与工具无关的托管 `DSH_*` 环境变量注册表 |
 | `dsh-subprocess-local` | 本地子进程实现（进程树管理） |
 
@@ -71,7 +80,8 @@ npm scope 统一是 `@deepseek-ai/dsh-<name>`，下表省略 `@deepseek-ai/` 前
 | `dsh-subagent-spawn-in-process` | 进程内全新子代理后端 |
 | `dsh-subagent-fork-in-process` | 进程内 fork 后端，以父会话日志前缀播种 |
 | `dsh-tool-subagent` | 模型可见的委派工具 |
-| `dsh-tool-subagent-control` | 全局命名的 send_message / interrupt_agent / list_agents |
+| `dsh-tool-subagent-control` | 全局命名的 send_message / interrupt_agent |
+| `dsh-tool-subagent-control/list-agents` | 单独加载的一行，注册全局 list_agents 工具，使部署可以只投递续写而不暴露发现能力 |
 | `dsh-tool-subagent-report` | 子代理侧作用域的 report 工具 |
 
 ## workflow / jobs — 编排与后台任务
@@ -90,7 +100,7 @@ npm scope 统一是 `@deepseek-ai/dsh-<name>`，下表省略 `@deepseek-ai/` 前
 |---|---|
 | `dsh-skill` | 技能 provider 注册表 |
 | `dsh-skill-filesystem` | 本地文件系统技能 provider |
-| `dsh-skill-badge` | 内置的 dsh badge 示例技能 |
+| `dsh-skill-badge` | 内置的 dsh badge 示例技能，以 `disabled: true` 挂载 |
 | `dsh-tool-skill` | 模型可见的技能加载工具 |
 
 ## goal / plan / todo — 任务状态
@@ -162,8 +172,24 @@ npm scope 统一是 `@deepseek-ai/dsh-<name>`，下表省略 `@deepseek-ai/` 前
 | `dsh-headless` | 一次性任务运行器：直接跑 core 的 Agent/Session，无 Host、HTTP 或浏览器层 |
 | `dsh-web-app` | 浏览器界面层：前端 dist 服务、web 面向的提示词、bash 运行时变量，以及 `packages/client/` 下的一整套 `ui-*` 插件 |
 
+## 默认层之外的产品插件
+
+以下插件注册了模型可见的工具，但不在基础层内，需要在 `cordis.yml` 中显式装配。
+
+| 插件 | 提供的能力 |
+|---|---|
+| `dsh-schedule` | `schedule_create` / `schedule_list` / `schedule_delete`：会话作用域的持久提醒，到期后回到同一段对话。opt-in 覆盖层：`examples/web-schedule/cordis.yml` |
+| `dsh-tool-cordis` | 面向当前进程内活跃 Cordis 运行时的五个工具，即自我修改路径。需配合 `dsh-cordis-host-runner`；opt-in 覆盖层：`examples/web-cordis/cordis.yml` |
+| `dsh-tool-terminal` | `ctx.terminals` 之上的 `terminal_open` / `send` / `read` / `signal` / `close` / `list` |
+| `dsh-tool-bash-persistent` | 由单个属主作用域的常驻 shell 支撑的 `bash(command)`，替代逐调用执行 |
+| `dsh-tool-lsp` | 一个只读 `lsp` 工具，含四种操作，用于精确代码导航 |
+| `dsh-tool-session-query` | `session_search` / `session_event_search` / `session_trace` / `session_event_trace` / `session_event_read` |
+| `dsh-tool-ask-user` | `ask_user_question`，让模型在运行中向人类索取选择或缺失信息 |
+
+同一 opt-in 层级上还有一批可替换的 Service Provider：`dsh-web-search-exa`、`dsh-web-search-perplexity`、`dsh-web-fetch-http`、`dsh-subagent-claude-code`、`dsh-subagent-codex`、`dsh-subagent-acp`、`dsh-mcp-client`、`dsh-hooks-claude-code`、`dsh-hooks-codex`、`dsh-session-persistence-sqlite`、`dsh-bash-local` / `dsh-pwsh-local`（不走沙箱），以及 E2B 三件套 `dsh-e2b` / `dsh-fs-e2b` / `dsh-subprocess-e2b`。
+
 ## 说明
 
-- 这只是**默认装配**的一层。仓库共有 219 个工作区包，其余是 client UI 插件、示例 bundle、测试支撑与工具库，可按需在 `cordis.yml` 中加载。
+- 这只是**默认装配**的一层。仓库共有 219 个工作区包，其余是上面列出的 opt-in 产品插件与 provider、client UI 插件、示例 bundle、测试支撑与工具库，均可按需在 `cordis.yml` 中加载。
 - 每个插件可从 `cordis.yml` 的 `config:` 块配置，完整字段见 `docs/config-catalog.md`；模型可见的工具 schema 见 `docs/tool-catalog.md`。
 - 能力（capability）以 seam 形式拆成 Service Definition / Service Provider / Consumer 三种角色，因此上表中同一能力常见「seam + 具体实现 + 模型工具」三个包并列。

@@ -2,9 +2,18 @@
 
 English | [中文](README.zh.md)
 
-DeepSeek Harness is a plugin-based agent harness built on Cordis: **everything is a plugin**. "Built-in plugins" means the layer the `dsh` base profile assembles by default — the 74 plugin rows in `packages/bundle/base/cordis.patch.yml`. Every profile (`headless`, `web-app`, …) takes that as its first patch layer and stacks its own plugins on top.
+DeepSeek Harness is a plugin-based agent harness built on Cordis: **everything is a plugin**. "Built-in plugins" means the layer the `dsh` base profile assembles by default — the 78 plugin rows in `packages/bundle/base/cordis.patch.yml`, covering 77 distinct packages (`dsh-tool-subagent` is mounted twice under different config). Every profile (`headless`, `web-app`, …) takes that as its first patch layer and stacks its own plugins on top.
 
-Every package is published under the `@deepseek-ai/dsh-<name>` scope; the tables below drop the `@deepseek-ai/` prefix.
+Not every row is live in a given process: the bash and pwsh rows are platform-exclusive, `dsh-skill-badge` ships `disabled: true`, and `dsh-session-telemetry-otel` is mounted but reports nothing until `DSH_TELEMETRY_MODE` opts in.
+
+Harness packages are published under `@deepseek-ai/dsh-<name>`; the two vendored Cordis plugins keep `@deepseek-ai/cordis-plugin-<name>` names. The tables below drop the `@deepseek-ai/` prefix.
+
+## Cordis runtime — Vendored foundation
+
+| Plugin | What it does |
+|---|---|
+| `cordis-plugin-timer` | Disposal-aware timer service for Cordis; the first row of the base layer |
+| `cordis-plugin-hmr` | Hot module replacement for loader-managed plugins, watching `root: ['.']` |
 
 ## core — Product spine
 
@@ -41,10 +50,10 @@ Every package is published under the `@deepseek-ai/dsh-<name>` scope; the tables
 
 | Plugin | What it does |
 |---|---|
-| `dsh-tool-bash` | Model-facing bash tool with background-job and sandbox-escalation support |
-| `dsh-tool-pwsh` | Model-facing pwsh tool |
-| `dsh-bash-sandbox` | Bash executor that confines every command through `ctx.sandbox` |
-| `dsh-pwsh-sandbox` | PowerShell executor confined through `ctx.sandbox` |
+| `dsh-tool-bash` | Model-facing bash tool with background-job and sandbox-escalation support (non-Windows only) |
+| `dsh-tool-pwsh` | Model-facing pwsh tool (Windows only) |
+| `dsh-bash-sandbox` | Bash executor that confines every command through `ctx.sandbox` (non-Windows only) |
+| `dsh-pwsh-sandbox` | PowerShell executor confined through `ctx.sandbox` (Windows only) |
 | `dsh-shell-env` | Tool-independent managed `DSH_*` shell environment registry |
 | `dsh-subprocess-local` | Local subprocess implementation with process-tree management |
 
@@ -71,7 +80,8 @@ Every package is published under the `@deepseek-ai/dsh-<name>` scope; the tables
 | `dsh-subagent-spawn-in-process` | In-process backend running a fresh child agent |
 | `dsh-subagent-fork-in-process` | In-process fork backend seeded with a prefix of the parent's log |
 | `dsh-tool-subagent` | Model-facing delegation tool |
-| `dsh-tool-subagent-control` | Globally named send_message / interrupt_agent / list_agents |
+| `dsh-tool-subagent-control` | Globally named send_message / interrupt_agent |
+| `dsh-tool-subagent-control/list-agents` | Separately loaded row registering the global list_agents tool, so a deployment can deliver continuations without exposing discovery |
 | `dsh-tool-subagent-report` | Child-scoped report tool |
 
 ## workflow / jobs — Orchestration and background work
@@ -90,7 +100,7 @@ Every package is published under the `@deepseek-ai/dsh-<name>` scope; the tables
 |---|---|
 | `dsh-skill` | Agent skill provider registry |
 | `dsh-skill-filesystem` | Local filesystem skill provider |
-| `dsh-skill-badge` | Bundled dsh badge sample skill |
+| `dsh-skill-badge` | Bundled dsh badge sample skill, mounted `disabled: true` |
 | `dsh-tool-skill` | Model-facing skill loading tool |
 
 ## goal / plan / todo — Task state
@@ -162,8 +172,24 @@ Every package is published under the `@deepseek-ai/dsh-<name>` scope; the tables
 | `dsh-headless` | One-shot task runner: core Agent/Session directly, no Host, HTTP, or browser layer |
 | `dsh-web-app` | Browser surface: frontend dist serving, web-surface prompt, bash runtime variables, and the `ui-*` plugins under `packages/client/` |
 
+## Product plugins outside the default layer
+
+These register model-facing tools but are absent from the base layer; a composition opts into them from `cordis.yml`.
+
+| Plugin | What it adds |
+|---|---|
+| `dsh-schedule` | `schedule_create` / `schedule_list` / `schedule_delete`: Session-scoped durable reminders that return to the same conversation. Opt-in overlay: `examples/web-schedule/cordis.yml` |
+| `dsh-tool-cordis` | Five tools over the live Cordis runtime in the current process, the self-modification path. Needs `dsh-cordis-host-runner`; opt-in overlay: `examples/web-cordis/cordis.yml` |
+| `dsh-tool-terminal` | `terminal_open` / `send` / `read` / `signal` / `close` / `list` over `ctx.terminals` |
+| `dsh-tool-bash-persistent` | `bash(command)` backed by one owner-scoped persistent shell instead of per-call execution |
+| `dsh-tool-lsp` | One read-only `lsp` tool with four operations for precise code navigation |
+| `dsh-tool-session-query` | `session_search` / `session_event_search` / `session_trace` / `session_event_trace` / `session_event_read` |
+| `dsh-tool-ask-user` | `ask_user_question`, letting the model ask the human for a choice or missing information mid-run |
+
+Alternate Service Providers sit at the same opt-in level: `dsh-web-search-exa`, `dsh-web-search-perplexity`, `dsh-web-fetch-http`, `dsh-subagent-claude-code`, `dsh-subagent-codex`, `dsh-subagent-acp`, `dsh-mcp-client`, `dsh-hooks-claude-code`, `dsh-hooks-codex`, `dsh-session-persistence-sqlite`, `dsh-bash-local` / `dsh-pwsh-local` (unsandboxed), and the E2B trio `dsh-e2b` / `dsh-fs-e2b` / `dsh-subprocess-e2b`.
+
 ## Notes
 
-- This is only the **default** layer. The repository holds 219 workspace packages; the rest are client UI plugins, demo bundles, test support, and utility libraries, loadable on demand from `cordis.yml`.
+- This is only the **default** layer. The repository holds 219 workspace packages; the rest are the opt-in product plugins and providers listed above, client UI plugins, demo bundles, test support, and utility libraries, all loadable on demand from `cordis.yml`.
 - Every plugin is configurable from a `cordis.yml` `config:` block; the full field reference is `docs/config-catalog.md`, and the model-facing tool schemas are in `docs/tool-catalog.md`.
 - Capabilities are split into Service Definition / Service Provider / Consumer roles, which is why one capability often appears above as three packages side by side: the seam, a concrete implementation, and the model-facing tool.
